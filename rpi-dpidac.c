@@ -33,13 +33,14 @@
 #define LINE_SIZE_MAX 256
 
 static char read_buf[READ_SIZE_MAX];
-static const char *timings_path = "/boot/firmware/timings.txt";
+static const char *timings_path = "/opt/rgbpi/ui/data/timings.dat";
 
 struct dpidac {
     struct drm_bridge bridge;
     struct drm_connector connector;
     struct display_timings *timings;
 };
+static inline struct dpidac *drm_connector_to_dpidac(struct drm_connector *connector);
 
 enum ModeIds {
   p320x240 = 0,
@@ -153,6 +154,7 @@ int dpidac_load_timings(struct drm_connector *connector) {
     size_t line_len = 0;
     struct drm_display_mode *mode = NULL;
     int mode_count = 0;
+    unsigned int current_index = 0;
 
     printk(KERN_INFO "[RPI-DPIDAC]: loading timings from file...\n");
 
@@ -177,7 +179,9 @@ int dpidac_load_timings(struct drm_connector *connector) {
             if (line_len > 32 && line[0] != '#') {
                 line[line_len - 1] = '\0';
                 if ((mode = dpidac_display_mode_from_timings(connector, line)) != NULL) {
-                    mode->type = mode_count ? DRM_MODE_TYPE_DRIVER : DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED;
+                    current_index++;
+                    /* First valid mode becomes preferred */
+                    mode->type = mode_count ? DRM_MODE_TYPE_DRIVER : (DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED);
                     printk(KERN_INFO "[RPI-DPIDAC]: \t" DRM_MODE_FMT, DRM_MODE_ARG(mode));
                     drm_mode_probed_add(connector, mode);
                     mode_count++;
@@ -268,7 +272,10 @@ static const struct drm_connector_funcs dpidac_con_funcs = {
 
 static int dpidac_attach(struct drm_bridge *bridge, enum drm_bridge_attach_flags flags) {
     struct dpidac *dpi = drm_bridge_to_dpidac(bridge);
-    u32 bus_format = MEDIA_BUS_FMT_RGB666_1X24_CPADHI;
+    struct device_node *np = bridge->of_node;
+    u32 bus_formats[8];
+    int num_bus_formats = 0;
+    u32 bus_flags;
     int ret;
 
     if (!bridge->encoder) {
@@ -285,10 +292,38 @@ static int dpidac_attach(struct drm_bridge *bridge, enum drm_bridge_attach_flags
         return ret;
     }
 
+    /* Read bus formats from DT if provided, otherwise default to RGB666 CPADHI */
+    if (np) {
+        int count;
+
+        count = of_property_read_variable_u32_array(np, "raspberrypi,bus-formats",
+                                                    bus_formats, 1, ARRAY_SIZE(bus_formats));
+        if (count > 0)
+            num_bus_formats = count;
+
+        if (!num_bus_formats &&
+            !of_property_read_u32(np, "raspberrypi,bus-format", &bus_formats[0]))
+            num_bus_formats = 1;
+
+        if (!num_bus_formats &&
+            !of_property_read_u32(np, "bus-format", &bus_formats[0]))
+            num_bus_formats = 1;
+
+        /* Optional: allow numeric bus-flags to be specified */
+        if (!of_property_read_u32(np, "bus-flags", &bus_flags))
+            dpi->connector.display_info.bus_flags = bus_flags;
+
+    }
+
+    if (!num_bus_formats) {
+        bus_formats[0] = MEDIA_BUS_FMT_RGB666_1X24_CPADHI;
+        num_bus_formats = 1;
+    }
+
     ret = drm_display_info_set_bus_formats(&dpi->connector.display_info,
-                                           &bus_format, 1);
+                                           bus_formats, num_bus_formats);
     if (ret) {
-        DRM_ERROR("Failed to set bus format\n");
+        DRM_ERROR("Failed to set bus format(s)\n");
         return ret;
     }
 
@@ -302,7 +337,7 @@ static int dpidac_attach(struct drm_bridge *bridge, enum drm_bridge_attach_flags
 }
 
 static const struct drm_bridge_funcs dpidac_bridge_funcs = {
-        .attach        = dpidac_attach,
+    .attach        = dpidac_attach,
 };
 
 static int dpidac_probe(struct platform_device *pdev) {

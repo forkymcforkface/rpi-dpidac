@@ -11,17 +11,14 @@ Both the overlay and the bridge were tested in the following environment:
 
 # Build instructions
 
-1. Install Kernel Headers
+1. Clone Repo
+```git clone https://github.com/forkymcforkface/rpi-dpidac && cd rpi-dpidac```
+2. Install Kernel Headers
 ```apt install raspberrypi-kernel-headers```
-2. Compile the overlay and kernel module
+3. Compile the overlay and kernel module
 ```make```
-3. Install the overlay and kernel module
+4. Install the overlay and kernel module
 ```make install```
-4. Manually add the overlay to /boot/firmware/config.txt
-```dtoverlay=vc4-kms-dpi-custom```
-5. Manually add the kernel module to /etc/modules-load.d/modules.conf
-```rpi-dpidac```
-6. Optionally you can modify /boot/firmware/timings.txt file with your custom timings
 
 ## Misc
 
